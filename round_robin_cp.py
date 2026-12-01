@@ -6,85 +6,33 @@ teams are guaranteed to have an easier schedule.
 
 To Do:
 
-- Fix the kludgy 0-based vs. 1-based team/round stuff in `validate_bracket`
+- Add first round bye(s) as an additional benefit for the highest seeded team(s)
 - Take into account difficulty of opponents in adjacent (or near-adjacent) rounds
 """
 
-from collections.abc import Iterable
-from statistics import mean, median
 from math import sqrt
+from os import environ
 import sys
-import os
-
-import numpy as np
-from scipy.stats import linregress
-from scipy.stats._stats_py import LinregressResult
 
 from ortools.sat.python import cp_model
 
-# Constants
+from common import (MeanLinRef, MeanLinTgt, DATA_DELIM, validate_bracket, print_bracket,
+                    print_bracket_csv)
+
+#################
+# constants/env #
+#################
+
 DFLT_PREC_MULT = 10  # appears to work well
 
-# Type aliases
-NDArray      = np.typing.NDArray
-simple_sum   = cp_model.LinearExpr.sum
-weighted_sum = cp_model.LinearExpr.weighted_sum
+DEBUG       = int(environ.get('CP_DEBUG') or 0)
+MAX_TIME    = int(environ.get('CP_MAX_TIME') or 0)
+PREC_MULT   = int(environ.get('CP_PREC_MULT') or DFLT_PREC_MULT)
+SKIP_CONSTR = environ.get('CP_SKIP_CONSTR')
 
-DEBUG        = int(os.environ.get('CP_DEBUG') or 0)
-MAX_TIME     = int(os.environ.get('CP_MAX_TIME') or 0)
-PREC_MULT    = int(os.environ.get('CP_PREC_MULT') or DFLT_PREC_MULT)
-SKIP_CONSTR  = os.environ.get('CP_SKIP_CONSTR')
-
-DATA_DELIM = '---'
-
-class MeanLinRef:
-    """Reference linear equation for mean opponent seeds
-    """
-    nteams:  int
-    nrounds: int
-    offset:  int
-    lin_res: LinregressResult
-
-    def __init__(self, nteams: int, nrounds: int, offset: int = 0):
-        """`offset` represents number for highest ranked seed (typically 0 or 1)
-        """
-        min_y = sum(range(0, nrounds)) / nrounds + offset
-        max_y = sum(range(nteams - nrounds, nteams)) / nrounds + offset
-        ref_x = [0, nteams - 1]
-        ref_y = [max_y, min_y]
-        lin_res = linregress(ref_x, ref_y)
-
-        self.nteams  = nteams
-        self.nrounds = nrounds
-        self.offset  = offset
-        self.lin_res = lin_res
-
-    @property
-    def slope(self) -> float:
-        return self.lin_res.slope
-
-    @property
-    def intercept(self) -> float:
-        return self.lin_res.intercept
-
-    def y_vals(self, x_vals: Iterable[float]) -> NDArray:
-        ref_val = lambda x: self.slope * x + self.intercept
-        ref_func = np.vectorize(ref_val)
-        return ref_func(np.array(x_vals))
-
-class MeanLinTgt(MeanLinRef):
-    """Target linear equation for mean opponent seeds (based on endpoints)
-    """
-    y_range: tuple[int, int]
-
-    def __init__(self, nteams: int, y_range: tuple[int, int]):
-        ref_x = [0, nteams - 1]
-        ref_y = list(y_range)
-        lin_res = linregress(ref_x, ref_y)
-
-        self.nteams  = nteams
-        self.y_range = y_range
-        self.lin_res = lin_res
+#################
+# build_bracket #
+#################
 
 def build_bracket(nteams: int, nrounds: int) -> list | None:
     """Attempt to build a bracket with the specified configuration.  Bracket output format
@@ -345,105 +293,6 @@ def build_bracket(nteams: int, nrounds: int) -> list | None:
     print(f"- Branches:  {solver.num_branches}", file=sys.stderr)
     print(f"- Wall time: {solver.wall_time:.2f} secs", file=sys.stderr)
     return bracket
-
-def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
-    """Return ``True`` if bracket is correct (i.e. all intended constraints met),
-    ``False`` otherwise.
-    """
-    assert nrounds == len(bracket)
-
-    # NOTE: everything in this function is 1-based
-    team_opps = {t: [] for t in range(1, nteams + 1)}
-    all_teams = set(team_opps.keys())
-
-    for round in bracket:
-        for table in round:
-            assert len(table) == 2
-            t1, t2 = table
-            team_opps[t1].append(t2)
-            team_opps[t2].append(t1)
-    assert len(team_opps) == nteams
-
-    opp_stats = []
-    print("\nOpponents by Round")
-
-    for seed, opps in team_opps.items():
-        uniq = set(opps)
-        assert len(uniq) == len(opps)
-        no_play = all_teams - uniq - set([seed])
-        print(f"{seed:2d}: play: {opps}, no play: {sorted(no_play)}")
-        opp_stats.append((min(opps), max(opps), median(opps), mean(opps)))
-
-    lin_ref = MeanLinRef(nteams, nrounds, offset=1)
-    ref_data = lin_ref.y_vals(range(nteams))
-    ref_err_sq_sum = 0.0
-
-    tgt_range = (opp_stats[0][3], opp_stats[-1][3])
-    lin_tgt = MeanLinTgt(nteams, tgt_range)
-    tgt_data = lin_tgt.y_vals(range(nteams))
-    tgt_err_sq_sum = 0.0
-
-    print("\n                      Opponent Stats"
-          "\n    Min  Max  Median  Mean    Ref   R-Err   Tgt   T-Err"
-          "\n    ---  ---  ------  -----  -----  -----  -----  -----")
-    for i, st in enumerate(opp_stats):
-        act_val = st[3]
-        ref_val = float(ref_data[i])
-        ref_err = act_val - ref_val
-        ref_err_sq_sum += ref_err * ref_err
-        tgt_val = float(tgt_data[i])
-        tgt_err = act_val - tgt_val
-        tgt_err_sq_sum += tgt_err * tgt_err
-        print(f"{i+1:2d}  {st[0]:3d}  {st[1]:3d}  {st[2]:6.2f}  {st[3]:5.2f}  "
-              f"{ref_val:5.2f}  {ref_err:5.2f}  {tgt_val:5.2f}  {tgt_err:5.2f}")
-
-    assert len(opp_stats) == nteams
-    opp_data = np.array([st[3] for st in opp_stats])
-    lin_regr = linregress(range(nteams), opp_data)
-    slope_diff_ref = (lin_regr.slope - lin_ref.slope) / lin_ref.slope * 100.0
-    slope_diff_tgt = (lin_regr.slope - lin_tgt.slope) / lin_tgt.slope * 100.0
-    regr_val = lambda x: lin_regr.slope * x + lin_regr.intercept
-
-    ref_mse = ((opp_data - ref_data) ** 2).mean()
-    ref_rmse = np.sqrt(ref_mse)
-    tgt_mse = ((opp_data - tgt_data) ** 2).mean()
-    tgt_rmse = np.sqrt(tgt_mse)
-
-    print("\nFairness (vs Ref)")
-    print(f"- MSE:       {ref_err_sq_sum:.3f}")
-    print(f"- RMSE:      {ref_rmse:.3f}")
-
-    print("\nFitness (vs Tgt)")
-    print(f"- MSE:       {tgt_err_sq_sum:.3f}")
-    print(f"- RMSE:      {tgt_rmse:.3f}")
-
-    print("\nRegression Stats")
-    print(f"- Slope:     {lin_regr.slope:.3f}")
-    print(f"  - vs Ref:  {slope_diff_ref:.1f}% (value: {lin_ref.slope:.3f})")
-    print(f"  - vs Tgt:  {slope_diff_tgt:.1f}% (value: {lin_tgt.slope:.3f})")
-    print(f"- Opps Min:  {regr_val(0):.2f}")
-    print(f"- Opps Max:  {regr_val(nteams-1):.2f}")
-    print(f"- R-Squared: {lin_regr.rvalue ** 2:.3f}")
-
-    # LATER: validate strict ordering of schedule difficulty!!!
-    return True
-
-def print_bracket(bracket: list) -> None:
-    """Print human-readable representation of the generated backed (internal format).
-    """
-    print("")
-    for i, round in enumerate(bracket):
-        print(f"\nRound {i + 1}:")
-        for j, table in enumerate(round):
-            print(f"  Table {j + 1}: {[t for t in table]}")
-
-def print_bracket_csv(bracket: list) -> None:
-    """Print CSV for generated bracket, compatible with input format expected by
-    ``tourn_eval`` (which doesn't really exist yet!).
-    """
-    print("\n" + DATA_DELIM)
-    for round in bracket:
-        print(','.join([str(t) for table in round for t in table]))
 
 ########
 # main #
