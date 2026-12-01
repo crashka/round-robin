@@ -19,13 +19,6 @@ import numpy as np
 from scipy.stats import linregress
 from scipy.stats._stats_py import LinregressResult
 
-
-###################
-# constants/types #
-###################
-
-NDArray = np.typing.NDArray
-
 ##############
 # math stuff #
 ##############
@@ -83,6 +76,8 @@ class MeanLinTgt(MeanLinRef):
 # file/dir stuff #
 ##################
 
+DATA_DELIM   = '---'
+
 FILE_DIR     = os.path.dirname(os.path.realpath(__file__))
 BASE_DIR     = FILE_DIR
 DATA_DIR     = os.path.join(BASE_DIR, 'data')
@@ -137,13 +132,11 @@ def bracket_reader(bracket_file: str) -> Iterator[list[str]]:
 # bracket stuff #
 #################
 
-DATA_DELIM   = '---'
-
-DivAssign    = tuple[int, int]              # (div_num, div_seed)
-TeamAssign   = dict[int, DivAssign]         # team_seed: div_assign
-DivMap       = dict[int, int]               # div_seed: team_seed
-DivMaps      = dict[int, DivMap]            # div_num: div_map
-Bracket      = list[list[tuple[int, int]]]  # rounds, tables, (team1, team2)
+DivAssign  = tuple[int, int]              # (div_num, div_seed)
+TeamAssign = dict[int, DivAssign]         # team_seed: div_assign
+DivMap     = dict[int, int]               # div_seed: team_seed
+DivMaps    = dict[int, DivMap]            # div_num: div_map
+Bracket    = list[list[tuple[int, int]]]  # rounds, tables, (team1, team2)
 
 def merged_bracket(team_assign: TeamAssign, nrounds: int) -> Bracket:
     """Return value is a list of rounds, with each round representing a list of tables
@@ -178,7 +171,7 @@ def merged_bracket(team_assign: TeamAssign, nrounds: int) -> Bracket:
     return rnd_tables.values()
 
 def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
-    """Return ``True`` if bracket is correct (i.e. integrity conditions met), ``False``
+    """Return `True` if bracket is correct (i.e. integrity conditions met), `False`
     otherwise.  Note that additional constraints and/or optimizations used for bracket
     generation must be checked separately.
 
@@ -273,7 +266,7 @@ def print_bracket(bracket: list) -> None:
 
 def print_bracket_csv(bracket: list) -> None:
     """Print CSV for generated bracket, compatible with input format expected by
-    ``tourn_eval`` (which doesn't really exist yet!).
+    `euchmgr`.
     """
     print("\n" + DATA_DELIM)
     for round in bracket:

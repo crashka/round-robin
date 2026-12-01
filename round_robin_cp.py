@@ -36,8 +36,8 @@ SKIP_CONSTR = environ.get('CP_SKIP_CONSTR')
 
 def build_bracket(nteams: int, nrounds: int) -> list | None:
     """Attempt to build a bracket with the specified configuration.  Bracket output format
-    is a list (rounds) of lists (tables) of 2-tuple (teams).  Returns ``None`` if solver
-    is unable to come up with a solution given the specified parameters and/or bounds.
+    is a list (rounds) of lists (tables) of 2-tuple (teams).  Returns `None` if solver is
+    unable to come up with a solution given the specified parameters and/or bounds.
 
     If the number of teams is odd, then a "ghost" team is created to pair with the bye
     team for each round.
@@ -56,13 +56,13 @@ def build_bracket(nteams: int, nrounds: int) -> list | None:
     4. Ensure that top teams get the byes (if any)
 
     5. Ensure that more top-half teams face more lower-ranked opponents, and vice versa
-    for bottom-half teams
+       for bottom-half teams [skippable]
 
     6. Ensure that strength of schedule monotonically decreases as we walk down the seed
-    ladder
+       ladder [skippable]
 
-    7. Optimize for minimum MSE of aggregate opponent stength relative to linear reference
-
+    7. Optimize for measured linearity (in addition to minimum MSE of aggregate opponent
+       stength relative to an ideal linear reference) [skippable]
     """
     assert nteams > nrounds
 
@@ -303,7 +303,7 @@ def main() -> int:
 
       $ python -m round_robin_cp <nteams> <nrounds> [<brcktout>]
 
-    where any non-empty value for ``brcktout`` specifies the output format for the bracket
+    where any non-empty value for `brcktout` specifies the output format for the bracket
     (i.e. 'cvs' or 'human').
     """
     usage = lambda x: x + "\n\n" + main.__doc__
