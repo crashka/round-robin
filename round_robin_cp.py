@@ -35,6 +35,8 @@ MAX_TIME     = int(os.environ.get('CP_MAX_TIME') or 0)
 PREC_MULT    = int(os.environ.get('CP_PREC_MULT') or DFLT_PREC_MULT)
 SKIP_CONSTR  = os.environ.get('CP_SKIP_CONSTR')
 
+DATA_DELIM = '---'
+
 class MeanLinRef:
     """Reference linear equation for mean opponent seeds
     """
@@ -332,7 +334,7 @@ def build_bracket(nteams: int, nrounds: int) -> list | None:
     for r in rounds:
         bracket.append([])
         for b in tables:
-            seating = tuple(t for t in all_teams if solver.value(seats[(t, r, b)]))
+            seating = tuple(t + 1 for t in all_teams if solver.value(seats[(t, r, b)]))
             bracket[-1].append(seating)
 
     if not validate_bracket(bracket, tteams, nrounds):
@@ -344,32 +346,30 @@ def build_bracket(nteams: int, nrounds: int) -> list | None:
     print(f"- Wall time: {solver.wall_time:.2f} secs", file=sys.stderr)
     return bracket
 
-def validate_bracket(bracket_in: list, nteams: int, nrounds: int) -> bool:
+def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
     """Return ``True`` if bracket is correct (i.e. all intended constraints met),
     ``False`` otherwise.
     """
-    assert nrounds == len(bracket_in)
+    assert nrounds == len(bracket)
 
-    # NOTE: index is zero-based, but inner list values are 1-based (this is pretty
-    # ugly--should really FIX!!!)
-    team_opps = [[] for _ in range(nteams)]
-    all_teams = set(t + 1 for t in range(nteams))
+    # NOTE: everything in this function is 1-based
+    team_opps = {t: [] for t in range(1, nteams + 1)}
+    all_teams = set(team_opps.keys())
 
-    for round in bracket_in:
+    for round in bracket:
         for table in round:
             assert len(table) == 2
             t1, t2 = table
-            team_opps[t1].append(t2 + 1)
-            team_opps[t2].append(t1 + 1)
+            team_opps[t1].append(t2)
+            team_opps[t2].append(t1)
     assert len(team_opps) == nteams
 
     opp_stats = []
     print("\nOpponents by Round")
 
-    for i, opps in enumerate(team_opps):
+    for seed, opps in team_opps.items():
         uniq = set(opps)
         assert len(uniq) == len(opps)
-        seed = i + 1
         no_play = all_teams - uniq - set([seed])
         print(f"{seed:2d}: play: {opps}, no play: {sorted(no_play)}")
         opp_stats.append((min(opps), max(opps), median(opps), mean(opps)))
@@ -435,15 +435,15 @@ def print_bracket(bracket: list) -> None:
     for i, round in enumerate(bracket):
         print(f"\nRound {i + 1}:")
         for j, table in enumerate(round):
-            print(f"  Table {j + 1}: {[t + 1 for t in table]}")
+            print(f"  Table {j + 1}: {[t for t in table]}")
 
 def print_bracket_csv(bracket: list) -> None:
     """Print CSV for generated bracket, compatible with input format expected by
     ``tourn_eval`` (which doesn't really exist yet!).
     """
-    print("\n---")
+    print("\n" + DATA_DELIM)
     for round in bracket:
-        print(','.join([str(t + 1) for table in round for t in table]))
+        print(','.join([str(t) for table in round for t in table]))
 
 ########
 # main #
@@ -457,19 +457,18 @@ def main() -> int:
     where any non-empty value for ``brcktout`` specifies the output format for the bracket
     (i.e. 'cvs' or 'human').
     """
-    nteams  = int(sys.argv[1])
+    usage = lambda x: x + "\n\n" + main.__doc__
+    nteams = int(sys.argv[1])
     nrounds = int(sys.argv[2])
-    brcktout  = None
+    brcktout = None
     if len(sys.argv) > 3:
         brcktout = sys.argv[3]
         if len(sys.argv) > 4:
-            print(f"Invalid arg(s): {' '.join(sys.argv[4:])}", file=sys.stderr)
-            return 1
+            return usage(f"Invalid arg(s): {' '.join(sys.argv[4:])}")
 
     bracket = build_bracket(nteams, nrounds)
     if not bracket:
-        print("Unable to build bracket", file=sys.stderr)
-        return 1
+        return "Unable to build bracket"
 
     if not bool(brcktout):
         pass
