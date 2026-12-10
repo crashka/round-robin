@@ -170,7 +170,8 @@ def merged_bracket(team_assign: TeamAssign, nrounds: int) -> Bracket:
 
     return rnd_tables.values()
 
-def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
+def validate_bracket(bracket: Bracket, nteams: int, nrounds: int,
+                     team_div: dict[int, int] = None) -> bool:
     """Return `True` if bracket is correct (i.e. integrity conditions met), `False`
     otherwise.  Note that additional constraints and/or optimizations used for bracket
     generation must be checked separately.
@@ -182,6 +183,12 @@ def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
     # NOTE: everything in this function is 1-based
     team_opps = {t: [] for t in range(1, nteams + 1)}
     all_teams = set(team_opps.keys())
+    div_teams = {}
+    if team_div:
+        for t, div in team_div.items():
+            if div not in div_teams:
+                div_teams[div] = []
+            div_teams[div].append(t)
 
     for round in bracket:
         for table in round:
@@ -191,21 +198,40 @@ def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
             team_opps[t2].append(t1)
     assert len(team_opps) == nteams
 
-    opp_stats = []
+    opp_stats = {}
     print("\nOpponents by Round")
 
-    for seed, opps in team_opps.items():
-        uniq = set(opps)
-        assert len(uniq) == len(opps)
-        no_play = all_teams - uniq - set([seed])
-        print(f"{seed:2d}: play: {opps}, no play: {sorted(no_play)}")
-        opp_stats.append((min(opps), max(opps), median(opps), mean(opps)))
+    if div_teams:
+        for div, teams in div_teams.items():
+            print(f"Div {div}")
+            for seed in teams:
+                opps = sorted(team_opps[seed])
+                uniq = set(opps)
+                assert len(uniq) == len(opps)
+                my_teams = set(teams)
+                no_play = my_teams - uniq - set([seed])
+                opp = lambda x: f"{x}*" if x not in my_teams else str(x)
+                my_opps = '[' + ', '.join([opp(x) for x in opps]) + ']'
+                print(f"{seed:2d}: play: {my_opps}, no play: {sorted(no_play)}")
+                assert seed not in opp_stats
+                opp_stats[seed] = (min(opps), max(opps), median(opps), mean(opps))
+    else:
+        for seed, opps in team_opps.items():
+            uniq = set(opps)
+            assert len(uniq) == len(opps)
+            no_play = all_teams - uniq - set([seed])
+            print(f"{seed:2d}: play: {opps}, no play: {sorted(no_play)}")
+            assert seed not in opp_stats
+            opp_stats[seed] = (min(opps), max(opps), median(opps), mean(opps))
+
+    assert sorted(opp_stats.keys()) == list(range(1, nteams + 1))
+    stats_list = [st for _, st in sorted(opp_stats.items())]
 
     lin_ref = MeanLinRef(nteams, nrounds, offset=1)
     ref_data = lin_ref.y_vals(range(nteams))
     ref_err_sq_sum = 0.0
 
-    tgt_range = (opp_stats[0][3], opp_stats[-1][3])
+    tgt_range = (stats_list[0][3], stats_list[-1][3])
     lin_tgt = MeanLinTgt(nteams, tgt_range)
     tgt_data = lin_tgt.y_vals(range(nteams))
     tgt_err_sq_sum = 0.0
@@ -213,7 +239,7 @@ def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
     print("\n                      Opponent Stats"
           "\n    Min  Max  Median  Mean    Ref   R-Err   Tgt   T-Err"
           "\n    ---  ---  ------  -----  -----  -----  -----  -----")
-    for i, st in enumerate(opp_stats):
+    for i, st in enumerate(stats_list):
         act_val = st[3]
         ref_val = float(ref_data[i])
         ref_err = act_val - ref_val
@@ -224,8 +250,8 @@ def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
         print(f"{i+1:2d}  {st[0]:3d}  {st[1]:3d}  {st[2]:6.2f}  {st[3]:5.2f}  "
               f"{ref_val:5.2f}  {ref_err:5.2f}  {tgt_val:5.2f}  {tgt_err:5.2f}")
 
-    assert len(opp_stats) == nteams
-    opp_data = np.array([st[3] for st in opp_stats])
+    assert len(stats_list) == nteams
+    opp_data = np.array([st[3] for st in stats_list])
     lin_regr = linregress(range(nteams), opp_data)
     slope_diff_ref = (lin_regr.slope - lin_ref.slope) / lin_ref.slope * 100.0
     slope_diff_tgt = (lin_regr.slope - lin_tgt.slope) / lin_tgt.slope * 100.0
@@ -255,7 +281,7 @@ def validate_bracket(bracket: list, nteams: int, nrounds: int) -> bool:
     # LATER: validate strict ordering of schedule difficulty!!!
     return True
 
-def print_bracket(bracket: list) -> None:
+def print_bracket(bracket: Bracket) -> None:
     """Print human-readable representation of the generated backed (internal format).
     """
     print("")
@@ -264,7 +290,7 @@ def print_bracket(bracket: list) -> None:
         for j, table in enumerate(round):
             print(f"  Table {j + 1}: {[t for t in table]}")
 
-def print_bracket_csv(bracket: list) -> None:
+def print_bracket_csv(bracket: Bracket) -> None:
     """Print CSV for generated bracket, compatible with input format expected by
     `euchmgr`.
     """
@@ -308,7 +334,32 @@ def mod_snake(nteams: int) -> TeamAssign:
 
     return team_assign
 
-def alternating(nteams: int) -> TeamAssign:
+def sym_snake(nteams: int) -> TeamAssign:
+    """Assign teams to divisions in a symmetric snake fashion (1-2-2-1-...-1-2-2-1, with
+    the middle part assignment determined by `nteams % 4`).  Note that team numbers, div
+    numbers, and div seeds are all 1-based.
+    """
+    div_map = {0: 1,
+               1: 2,
+               2: 2,
+               3: 1}
+    tteams = nteams + (nteams % 2)
+    team_assign = alternate(tteams)
+
+    nseqs = tteams // 2 // 4  # number of map sequences
+
+    for idx in range(nseqs * 4):
+        team_assign[idx+1] = (div_map[idx % 4], idx // 2 + 1)
+
+    offset = tteams - nseqs * 4 + 1
+    for idx, seed in enumerate(range(offset, tteams + 1)):
+        team_assign[seed] = (div_map[idx % 4], (seed - 1) // 2 + 1)
+
+    if tteams > nteams:
+        del team_assign[tteams]
+    return team_assign
+
+def alternate(nteams: int) -> TeamAssign:
     """Assign teams to divisions in an alternating fashion (1-2-1-2-...).  Note that team
     numbers, div numbers, and div seeds are all 1-based.
     """

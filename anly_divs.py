@@ -7,7 +7,7 @@ and utilizes pre-computed per-division brackets.
 
 import sys
 
-from common import snake, mod_snake, alternating, merged_bracket
+from common import snake, mod_snake, sym_snake, alternate, merged_bracket
 from round_robin_cp import validate_bracket, print_bracket_csv
 
 ########
@@ -40,12 +40,21 @@ def main() -> int:
     validate_bracket(bracket, tteams, nrounds)
     print_bracket_csv(bracket)
 
-    print("\nAlternating Assign")
-    print("------------------")
-    team_assign = alternating(nteams)
+    print("\nSymmetric Snake Assign")
+    print("---------------------")
+    team_assign = sym_snake(nteams)
     bracket = merged_bracket(team_assign, nrounds)
     validate_bracket(bracket, tteams, nrounds)
     print_bracket_csv(bracket)
+
+    '''
+    print("\nAlternate Assign")
+    print("------------------")
+    team_assign = alternate(nteams)
+    bracket = merged_bracket(team_assign, nrounds)
+    validate_bracket(bracket, tteams, nrounds)
+    print_bracket_csv(bracket)
+    '''
 
     return 0
 
