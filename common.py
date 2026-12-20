@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
 """Common types and utility functions to support round robin bracket generation and
@@ -93,13 +92,16 @@ def DataFile(file_name: str, rel_path: str | list[str] = DATA_DIR) -> str:
     makedirs(file_dir, exist_ok=True)
     return os.path.join(file_dir, file_name)
 
-def BracketsFile(file_name: str) -> str:
+def BracketsFile(file_name: str, file_dir: str = BRACKETS_DIR) -> str:
     """Convenience wrapper around DataFile
     """
-    return DataFile(file_name, BRACKETS_DIR)
+    return DataFile(file_name, file_dir)
 
 # check if row from `csv.reader` is empty (or contains no data)
 empty_row = lambda x: not ''.join(x)
+
+# remove trailing empty values from `csv.reader` row
+prune_row = lambda x: x[:x.index('')] if x[-1] == '' else x
 
 def bracket_reader(bracket_file: str) -> Iterator[list[str]]:
     """Iterate the specified bracket file, yielding the bracket data (as lists of strings)
@@ -134,9 +136,54 @@ def bracket_reader(bracket_file: str) -> Iterator[list[str]]:
 
 DivAssign  = tuple[int, int]              # (div_num, div_seed)
 TeamAssign = dict[int, DivAssign]         # team_seed: div_assign
+TeamDiv    = dict[int, int]               # team_seed: div_num
 DivMap     = dict[int, int]               # div_seed: team_seed
 DivMaps    = dict[int, DivMap]            # div_num: div_map
 Bracket    = list[list[tuple[int, int]]]  # rounds, tables, (team1, team2)
+
+def load_bracket(bracket_file: str, nteams: int, nrounds: int) -> tuple[Bracket, TeamDiv]:
+    """Load specified bracket file and return just the parsed bracket information
+    (e.g. for analysis).
+    """
+    bye_seed = nteams + 1
+    rnd_tables = {rnd: None for rnd in range(1, nrounds + 1)}
+    team_div = None
+
+    rnd = 0
+    reader = bracket_reader(bracket_file)
+    for row in reader:
+        data = prune_row(row)
+        if len(data) == 2:
+            team_div = {}
+            assert (nteams, nrounds) == tuple(int(x) for x in data)
+            for _ in range(nteams):  # process team-div mappings
+                data = prune_row(next(reader))
+                assert len(data) == 2
+                team, div = (int(x) for x in data)
+                assert team not in team_div
+                team_div[team] = div
+            data = prune_row(next(reader))
+
+        matchups = []
+        seats = (int(x) for x in data)
+        while table := list(islice(seats, 0, 2)):
+            # byes can be specified by pairing with `bye_div_seed` (pseudo-team whose
+            # value is number of teams plus 1), or implied by an unpaired team at the
+            # end of a row
+            if len(table) == 1:
+                table += [bye_seed]
+            if bye_seed in table:
+                t1, t2 = sorted(table)
+                assert t2 == bye_seed
+                matchups.append((t1, t2))
+            else:
+                matchups.append(tuple(table))
+        rnd += 1
+        assert rnd in rnd_tables
+        assert rnd_tables[rnd] is None
+        rnd_tables[rnd] = matchups
+
+    return rnd_tables.values(), team_div
 
 def merged_bracket(team_assign: TeamAssign, nrounds: int) -> Bracket:
     """Return value is a list of rounds, with each round representing a list of tables
@@ -153,7 +200,6 @@ def merged_bracket(team_assign: TeamAssign, nrounds: int) -> Bracket:
         for rnd_j, row in enumerate(reader):
             assert rnd_j + 1 in rnd_tables
             seats = (int(x) for x in row)
-            tbl_k = 0
             while table := list(islice(seats, 0, 2)):
                 # byes can be specified by pairing with `bye_div_seed` (pseudo-team whose
                 # value is number of teams plus 1), or implied by an unpaired team at the
@@ -171,7 +217,7 @@ def merged_bracket(team_assign: TeamAssign, nrounds: int) -> Bracket:
     return rnd_tables.values()
 
 def validate_bracket(bracket: Bracket, nteams: int, nrounds: int,
-                     team_div: dict[int, int] = None) -> bool:
+                     team_div: TeamDiv = None) -> bool:
     """Return `True` if bracket is correct (i.e. integrity conditions met), `False`
     otherwise.  Note that additional constraints and/or optimizations used for bracket
     generation must be checked separately.
@@ -205,7 +251,7 @@ def validate_bracket(bracket: Bracket, nteams: int, nrounds: int,
         for div, teams in div_teams.items():
             print(f"Div {div}")
             for seed in teams:
-                opps = sorted(team_opps[seed])
+                opps = team_opps[seed]
                 uniq = set(opps)
                 assert len(uniq) == len(opps)
                 my_teams = set(teams)
@@ -290,13 +336,25 @@ def print_bracket(bracket: Bracket) -> None:
         for j, table in enumerate(round):
             print(f"  Table {j + 1}: {[t for t in table]}")
 
-def print_bracket_csv(bracket: Bracket) -> None:
+def print_bracket_csv(bracket: Bracket, team_div: TeamDiv = None) -> None:
     """Print CSV for generated bracket, compatible with input format expected by
     `euchmgr`.
     """
     print("\n" + DATA_DELIM)
+    if team_div:
+        nteams = len(team_div)
+        nrounds = len(bracket)
+        # always remove the ghost team from `team_div` (note: there has got to be a nicer
+        # way of doing this!)
+        if team_div[nteams] == 0:
+            team_div = team_div.copy()
+            del team_div[nteams]
+            nteams -= 1
+        print(f"{nteams},{nrounds}")
+        for team, div in team_div.items():
+            print(f"{team},{div}")
     for round in bracket:
-        print(','.join([str(t) for table in round for t in table]))
+        print(','.join(str(t) for table in round for t in table))
 
 ##################
 # div assignment #
@@ -346,7 +404,7 @@ def sym_snake(nteams: int) -> TeamAssign:
     tteams = nteams + (nteams % 2)
     team_assign = alternate(tteams)
 
-    nseqs = tteams // 2 // 4  # number of map sequences
+    nseqs = tteams // 2 // 4  # number of div_map sequences in the top half
 
     for idx in range(nseqs * 4):
         team_assign[idx+1] = (div_map[idx % 4], idx // 2 + 1)

@@ -16,8 +16,7 @@ import sys
 
 from ortools.sat.python import cp_model
 
-from common import (MeanLinRef, MeanLinTgt, DATA_DELIM, validate_bracket, print_bracket,
-                    print_bracket_csv)
+from common import MeanLinRef, Bracket, validate_bracket, print_bracket, print_bracket_csv
 
 #################
 # constants/env #

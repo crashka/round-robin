@@ -12,8 +12,8 @@ import sys
 
 from ortools.sat.python import cp_model
 
-from common import (MeanLinRef, Bracket, validate_bracket, print_bracket_csv, snake,
-                    mod_snake, sym_snake, alternate)
+from common import (MeanLinRef, TeamDiv, Bracket, validate_bracket, print_bracket_csv,
+                    snake, mod_snake, sym_snake, alternate)
 
 #################
 # constants/env #
@@ -38,7 +38,7 @@ DIV_ASSIGN = {
 }
 
 def build_bracket(nteams: int, nrounds: int, div_scheme: str = 'snake', xd_max: int = 0) \
-        -> list | None:
+        -> tuple[Bracket, TeamDiv]:
     """Attempt to build a bracket with the specified configuration.  Bracket output format
     is a list (rounds) of lists (tables) of 2-tuple (teams).  Returns `None` if solver is
     unable to come up with a solution given the specified parameters and/or bounds.
@@ -205,10 +205,10 @@ def build_bracket(nteams: int, nrounds: int, div_scheme: str = 'snake', xd_max: 
             model.add(hi_seeds >= lo_seeds)
 
     # Constraint #6 - ensure that the average opponent seed level (across all rounds) goes
-    # up (unstrictly) monotonically as we walk down the seed ladder
+    # up (strictly) monotonically as we walk down the seed ladder
     if '6' not in skip_constr:
         for t in all_teams[:-1]:
-            model.add(sched_strgth[t] >= sched_strgth[t + 1])
+            model.add(sched_strgth[t] > sched_strgth[t + 1])
 
     # Constraint #7 - optimize for measured linearity (in addition to minimum MSE of
     # aggregate opponent stength relative to an ideal linear reference)
@@ -285,7 +285,7 @@ def build_bracket(nteams: int, nrounds: int, div_scheme: str = 'snake', xd_max: 
     print(f"Status: {status} ({solver.status_name(status)})", file=sys.stderr)
 
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return None
+        return None, None
 
     obj_val = solver.objective_value
 
@@ -330,7 +330,7 @@ def build_bracket(nteams: int, nrounds: int, div_scheme: str = 'snake', xd_max: 
     print(f"- Conflicts: {solver.num_conflicts}", file=sys.stderr)
     print(f"- Branches:  {solver.num_branches}", file=sys.stderr)
     print(f"- Wall time: {solver.wall_time:.2f} secs", file=sys.stderr)
-    return bracket
+    return bracket, team_div_1
 
 ########
 # main #
@@ -341,7 +341,7 @@ from ckautils import parse_argv
 def main() -> int:
     """Usage::
 
-      $ python -m interdiv_cp <nteams> <nrounds> [div_scheme=<schema>] [xd_max=<n>]
+      $ python -m interdiv_cp <nteams> <nrounds> [div_scheme=<scheme>] [xd_max=<n>]
 
     where:
       - `div_scheme` is one of "snake" (dflt), "mod_snake", "sym_snake", or "alternate"
@@ -356,11 +356,11 @@ def main() -> int:
     if args:
         return usage("Unknown args: " + ' '.join(args))
 
-    bracket = build_bracket(nteams, nrounds, **kwargs)
+    bracket, team_div = build_bracket(nteams, nrounds, **kwargs)
     if not bracket:
         return "Unable to build bracket"
 
-    print_bracket_csv(bracket)
+    print_bracket_csv(bracket, team_div)
     return 0
 
 if __name__ == "__main__":
